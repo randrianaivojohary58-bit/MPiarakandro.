@@ -34,7 +34,6 @@ export default function Login() {
         <Logo w={168} h={130} className="big" />
         <b>MPiarakandro Concept</b>
         <h1>Chaque appel et chaque message, au même endroit.</h1>
-        <p>Une seule connexion pour la plateforme : Agent Mailing, Gold Caller et Administration.</p>
       </div>
       <form className="lform" onSubmit={submit}>
         <h2>Connexion</h2>
