@@ -1,5 +1,6 @@
 /* Couche d'accès aux données via Supabase. */
 
+import { createClient } from '@supabase/supabase-js'
 import { supabase } from './lib/supabaseClient.js'
 
 /* ---------- Authentification ---------- */
@@ -60,16 +61,19 @@ export async function listAgents() {
 }
 
 export async function addAgent({ name, email, role, teamId }) {
-  const password = name.toLowerCase().replace(/\s+/g, '') + '123'
-  const { data: authData, error: authErr } = await supabase.auth.signUp({
-    email: String(email).trim().toLowerCase(), password, options: { data: { name } },
+  const mail = String(email).trim().toLowerCase()
+  const password = 'Mp-' + crypto.randomUUID().slice(0, 10)
+  // Client séparé : sinon l'inscription remplace la session de l'admin
+  const tmp = createClient(supabase.supabaseUrl, supabase.supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false, storageKey: 'tmp-signup' },
   })
+  const { data: auth, error: authErr } = await tmp.auth.signUp({ email: mail, password, options: { data: { name } } })
   if (authErr) throw authErr
   const { error } = await supabase.from('agents').insert({
-    user_id: authData.user.id, name, email: String(email).trim().toLowerCase(),
-    role, team_id: teamId, active: true,
+    user_id: auth.user.id, name, email: mail, role, team_id: teamId, active: true,
   })
   if (error) throw error
+  return password
 }
 
 export async function toggleAgent(id) {
@@ -121,6 +125,19 @@ export async function listAllAgentMessages(limit = 500) {
     .select('*')
     .order('created_at', { ascending: false })
     .limit(limit)
+  if (error) throw error
+  return data
+}
+
+/* ---------- Prospects ---------- */
+
+/** Liste des comptes prospects réels (rôle PROSPECT dans agents). */
+export async function listProspects() {
+  const { data, error } = await supabase
+    .from('agents')
+    .select('user_id, name, email, active')
+    .eq('role', 'PROSPECT')
+    .eq('active', true)
   if (error) throw error
   return data
 }
@@ -282,15 +299,16 @@ export async function getDashboardStats() {
 
 /**
  * Récupère l'activité consolidée par agent à partir de toutes les tables.
- * Retourne un objet { [user_id]: { name, role, messages_sent, calls_made, calls_received, live_comments, prospects_shared, last_activity } }.
+ * Retourne un tableau d'objets { user_id, name, email, role, messages_sent, calls_made, calls_received, live_comments, prospects_shared, last_activity }.
  */
 export async function getAllActivity() {
-  const [agentsRes, msgsRes, callsRes, liveRes, prospectsRes] = await Promise.all([
+  const [agentsRes, msgsRes, callsRes, liveRes, prospectsRes, pmRes] = await Promise.all([
     supabase.from('agents').select('user_id, name, role, email'),
     supabase.from('agent_messages').select('sender_id, created_at'),
     supabase.from('agent_calls').select('caller_id, receiver_id, status, created_at'),
     supabase.from('live_comments').select('user_id, created_at'),
     supabase.from('shared_prospects').select('created_by, created_at'),
+    supabase.from('prospect_messages').select('agent_id, created_at').eq('sender_role', 'AGENT'),
   ])
   if (agentsRes.error) throw agentsRes.error
   if (msgsRes.error) throw msgsRes.error
@@ -298,8 +316,10 @@ export async function getAllActivity() {
   if (liveRes.error) throw liveRes.error
   if (prospectsRes.error) throw prospectsRes.error
 
+  if (pmRes.error) throw pmRes.error
+
   const agents = agentsRes.data || []
-  const msgs = msgsRes.data || []
+  const msgs = [...(msgsRes.data || []), ...(pmRes.data || []).map((m) => ({ sender_id: m.agent_id, created_at: m.created_at }))]
   const calls = callsRes.data || []
   const live = liveRes.data || []
   const prospects = prospectsRes.data || []
@@ -341,15 +361,4 @@ export async function getAllActivity() {
     touch(p.created_by, p.created_at)
   }
   return Object.values(byId)
-}
-
-/* ---------- Réinitialisation (démo) ---------- */
-
-export async function resetDemo() {
-  await supabase.from('agent_messages').delete().neq('id', 0)
-  await supabase.from('agent_calls').delete().neq('id', 0)
-  await supabase.from('live_comments').delete().neq('id', 0)
-  await supabase.from('shared_prospects').delete().neq('id', 0)
-  await supabase.from('agents').delete().neq('id', 0)
-  await supabase.from('teams').delete().neq('id', 0)
 }

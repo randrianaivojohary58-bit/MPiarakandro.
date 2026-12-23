@@ -1,337 +1,270 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import useActivity from '../hooks/useActivity.js'
-import { respond } from './prospectEngine.js'
-import { listAgents, listAgentMessages, sendAgentMessage, markMessagesRead } from '../api.js'
-import { supabase } from '../lib/supabaseClient.js'
+import { listProspects } from '../api.js'
 import { toggleTheme } from '../theme.js'
 import Logo from '../components/Logo.jsx'
 import { useToast } from '../components/Toast.jsx'
-import PerformanceCard from './PerformanceCard.jsx'
-import ProspectList from './ProspectList.jsx'
-import ChatPanel from './ChatPanel.jsx'
+import RealProspectChat from '../components/RealProspectChat.jsx'
 import SharedProspects from '../components/SharedProspects.jsx'
-import { MOOD, PROSPECTS, clean, freshState, pointsOf } from './prospects.js'
+import { supabase } from '../lib/supabaseClient.js'
+import ShiftBar, { useShift } from '../components/ShiftBar.jsx'
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const POINTS_PER_MESSAGE = 1.5 / 30 // 0,05 pt par message
+
+const levelOf = (pts) => {
+  if (pts >= 6) return ['gold', 'Gold']
+  if (pts >= 3) return ['violet', 'Violet']
+  if (pts >= 1.5) return ['vert', 'Vert']
+  return ['rouge', 'Rouge']
+}
 
 export default function MailingApp() {
   const { user, logout } = useAuth()
   const act = useActivity()
   const toast = useToast()
-  const file = useRef(null)
+  const filePhoto = useRef(null)
+  const fileVideo = useRef(null)
+  const shift = useShift(user.id)
 
-  const [S, setS] = useState(() => {
-    const saved = act.getData()?.p || {}
-    return Object.fromEntries(PROSPECTS.map((p) => [p.id, { ...freshState(p), ...(saved[p.id] || {}), busy: false, unread: 0 }]))
-  })
-  const [ventes, setVentes] = useState(() => act.getData()?.ventes || 0)
-  const [cur, setCur] = useState(null)
-  const [agents, setAgents] = useState([])
-  const [agentStates, setAgentStates] = useState({})
-  const curRef = useRef(null)
-  curRef.current = cur
-  const agentsRef = useRef([])
-  agentsRef.current = agents
-  const patch = (id, fn) => setS((s) => ({ ...s, [id]: fn(s[id]) }))
+  const [tab, setTab] = useState('real')
+  const [realProspects, setRealProspects] = useState([])
+  const [curReal, setCurReal] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [msgCount, setMsgCount] = useState(0)
+  const [unread, setUnread] = useState({}) // { prospect_user_id: count }
+  const [lastActivity, setLastActivity] = useState({}) // { prospect_user_id: timestamp }
+  const curRealRef = useRef(null)
+  curRealRef.current = curReal
+  const prospectsRef = useRef([])
+  prospectsRef.current = realProspects
 
-  // Charge les agents du même rôle (collègues)
+  // Charge les prospects réels
   useEffect(() => {
-    listAgents()
+    listProspects()
       .then((list) => {
-        const colleagues = list.filter((a) => a.active && a.role === 'MAILING_AGENT' && a.user_id !== user.id)
-        setAgents(colleagues)
+        setRealProspects(list)
+        setLoading(false)
+        // Initialise les compteurs à 0
         const init = {}
-        colleagues.forEach((a) => { init[a.user_id] = { msgs: [], busy: false, unread: 0 } })
-        setAgentStates(init)
+        list.forEach((p) => { init[p.user_id] = 0 })
+        setUnread(init)
       })
-      .catch((e) => toast('Impossible de charger les agents : ' + e.message, 'err'))
-  }, [user.id, toast])
+      .catch((e) => { toast('Impossible de charger les prospects : ' + e.message, 'err'); setLoading(false) })
+  }, [toast])
 
-  // Temps réel : écoute les nouveaux messages reçus par l'utilisateur
+  // Charge le nombre de messages envoyés par cet agent (initial)
+  useEffect(() => {
+    supabase
+      .from('prospect_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('agent_id', user.id)
+      .eq('sender_role', 'AGENT')
+      // depuis minuit, heure de Madagascar
+      .gte('created_at', new Date().toLocaleDateString('en-CA', { timeZone: 'Indian/Antananarivo' }) + 'T00:00:00+03:00')
+      .then(({ count }) => setMsgCount(count || 0))
+  }, [user.id])
+
+  // Temps réel : messages envoyés par l'agent → compteur de points
   useEffect(() => {
     const channel = supabase
-      .channel('agent_messages_inbox_' + user.id)
+      .channel('mailing_points_' + user.id)
       .on('postgres_changes', {
         event: 'INSERT',
         schema: 'public',
-        table: 'agent_messages',
-        filter: `receiver_id=eq.${user.id}`,
+        table: 'prospect_messages',
+        filter: `agent_id=eq.${user.id}`,
       }, (payload) => {
-        const from = payload.new.sender_id
-        const isOpen = curRef.current === from
-        setAgentStates((s) => {
-          const prev = s[from] || { msgs: [], busy: false, unread: 0 }
-          if (prev.msgs.some((m) => m.id === payload.new.id)) return s
-          return {
-            ...s,
-            [from]: {
-              ...prev,
-              msgs: [...prev.msgs, {
-                id: payload.new.id,
-                who: 'p',
-                de: payload.new.content,
-                fr: payload.new.content,
-                t: Date.now(),
-              }],
-              unread: isOpen ? 0 : (prev.unread || 0) + 1,
-            },
-          }
-        })
+        if (payload.new.sender_role === 'AGENT') {
+          setMsgCount((c) => c + 1)
+        }
+      })
+      .subscribe()
+    return () => supabase.removeChannel(channel)
+  }, [user.id])
+
+  // Temps réel : messages reçus des prospects → notification + badge + tri
+  useEffect(() => {
+    const channel = supabase
+      .channel('mailing_inbox_' + user.id)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'prospect_messages',
+        filter: `agent_id=eq.${user.id}`,
+      }, (payload) => {
+        if (payload.new.sender_role !== 'PROSPECT') return
+        const fromId = payload.new.prospect_id
+        const isOpen = curRealRef.current?.user_id === fromId
+        const prospect = prospectsRef.current.find((p) => p.user_id === fromId)
+        // Mise à jour du timestamp de dernière activité (pour le tri)
+        setLastActivity((l) => ({ ...l, [fromId]: Date.now() }))
+        // Incrémente le badge si la conversation n'est pas ouverte
         if (!isOpen) {
-          const colleague = agentsRef.current.find((a) => a.user_id === from)
-          if (colleague) toast(`Nouveau message de ${colleague.name}`, 'ok')
+          setUnread((u) => ({ ...u, [fromId]: (u[fromId] || 0) + 1 }))
+          if (prospect) toast(`Nouveau message de ${prospect.name}`, 'ok')
         }
       })
-      .subscribe((status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn('Canal Supabase interrompu, tentative de reconnexion…')
-        }
-      })
+      .subscribe()
     return () => supabase.removeChannel(channel)
   }, [user.id, toast])
 
-  // Sauvegarde locale + résumé
-  useEffect(() => {
-    let conv = 0, sent = 0, replies = 0, treated = 0
-    const p = {}
-    PROSPECTS.forEach((q) => {
-      const s = S[q.id]
-      const a = s.msgs.filter((m) => m.who === 'a').length
-      const r = s.msgs.filter((m) => m.who === 'p').length
-      sent += a; replies += r
-      if (a) treated++
-      if (a && r) conv++
-      p[q.id] = { msgs: s.msgs.map(({ media, ...m }) => m), note: s.note, trust: s.trust, mood: s.mood, obj: s.obj, linkSent: s.linkSent, sold: s.sold }
-    })
-    act.setData({ p, ventes }, { conv, sent, replies, treated, ventes, pts: pointsOf(S) })
-  }, [S, ventes]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Réponse du prospect simulé
-  async function ask(p, agentFr, st) {
-    try {
-      const r = respond(p, st, agentFr)
-      const de = clean(r.reply_de), fr = clean(r.reply_fr)
-      if (!de) throw new Error('réponse vide')
-      await wait(600 + Math.random() * 1900)
-      const emo = MOOD[r.emo] !== undefined ? r.emo : 'neutral'
-      const t = Math.round(+r.trust)
-      const trust = Number.isFinite(t) ? Math.max(0, Math.min(10, t)) : st.trust
-      const sold = !!(r.buy && st.linkSent && !st.sold && trust >= 6)
-      act.log('reponse', `${p.name} : ${fr}`)
-      if (sold) { setVentes((v) => v + 1); act.log('vente', 'Vente conclue avec ' + p.name); toast('Vente conclue avec ' + p.name) }
-      patch(p.id, (c) => {
-        const msgs = [...c.msgs]
-        if (agentFr) { const i = msgs.length - 1; if (msgs[i]?.who === 'a') msgs[i] = { ...msgs[i], de: clean(r.agent_de) || agentFr } }
-        msgs.push({ who: 'p', de, fr, emo, t: Date.now() })
-        return { ...c, msgs, trust, mood: emo, obj: clean(r.objection), busy: false, sold: c.sold || sold, note: sold ? 'Vente conclue' : c.note, unread: curRef.current === p.id ? 0 : c.unread + 1 }
-      })
-    } catch (e) {
-      patch(p.id, (c) => {
-        const msgs = [...c.msgs]
-        const i = msgs.length - 1
-        if (agentFr && msgs[i]?.de === '…') msgs[i] = { ...msgs[i], de: agentFr }
-        return { ...c, msgs, busy: false }
-      })
-    }
+  const pickReal = (p) => {
+    setCurReal(p)
+    // Remet le compteur de non-lus à 0 pour ce prospect
+    setUnread((u) => ({ ...u, [p.user_id]: 0 }))
   }
 
-  // Envoi vers un prospect simulé ou un agent
-  function send(fr, media) {
-    if (!cur) return
-    const colleague = agents.find((a) => a.user_id === cur)
-    if (colleague) {
-      if (!fr.trim()) return
-      sendAgentMessage(user.id, cur, fr.trim())
-        .then(() => {
-          setAgentStates((s) => ({
-            ...s,
-            [cur]: {
-              ...s[cur],
-              msgs: [...(s[cur]?.msgs || []), { who: 'a', de: fr.trim(), fr: fr.trim(), t: Date.now() }],
-            },
-          }))
-        })
-        .catch((e) => toast('Envoi impossible : ' + e.message, 'err'))
-      return
-    }
-    const p = PROSPECTS.find((x) => x.id === cur)
-    const st = S[p.id]
-    if (st.busy || !fr) return
-    const next = { ...st, msgs: [...st.msgs, { who: 'a', de: '…', fr, media, t: Date.now() }], busy: true }
-    setS((s) => ({ ...s, [p.id]: next }))
-    act.log(/^Lien bancaire/.test(fr) ? 'lien' : media ? 'media' : 'message', `${p.name} : ${fr}`)
-    ask(p, fr, next)
-  }
-
-  // Sélection d'un prospect ou d'un agent
-  function pick(id) {
-    setCur(id)
-    const colleague = agents.find((a) => a.user_id === id)
-    if (colleague) {
-      setAgentStates((s) => ({ ...s, [id]: { ...s[id], unread: 0 } }))
-      listAgentMessages(user.id, id)
-        .then((msgs) => {
-          setAgentStates((s) => ({
-            ...s,
-            [id]: {
-              ...s[id],
-              msgs: msgs.map((m) => ({
-                id: m.id,
-                who: m.sender_id === user.id ? 'a' : 'p',
-                de: m.content,
-                fr: m.content,
-                t: new Date(m.created_at).getTime(),
-              })),
-              unread: 0,
-            },
-          }))
-          markMessagesRead(user.id, id).catch(() => {})
-        })
-        .catch((e) => toast('Impossible de charger les messages : ' + e.message, 'err'))
-      return
-    }
-    const p = PROSPECTS.find((x) => x.id === id)
-    const st = S[id]
-    patch(id, (c) => ({ ...c, unread: 0 }))
-    if (!st.msgs.length && !st.busy) { patch(id, (c) => ({ ...c, busy: true })); ask(p, null, { ...st, busy: true }) }
-  }
-
-  // Lien bancaire
-  const sendLink = () => {
-    if (!cur) return
-    const colleague = agents.find((a) => a.user_id === cur)
-    if (colleague) {
-      const fr = 'Lien bancaire : https://paiement.exemple.com/' + Math.random().toString(36).slice(2, 10) + ' (lien de paiement sécurisé)'
-      sendAgentMessage(user.id, cur, fr)
-        .then(() => {
-          setAgentStates((s) => ({
-            ...s,
-            [cur]: { ...s[cur], msgs: [...(s[cur]?.msgs || []), { who: 'a', de: fr, fr, t: Date.now() }] },
-          }))
-        })
-        .catch((e) => toast('Envoi impossible : ' + e.message, 'err'))
-      return
-    }
-    patch(cur, (c) => ({ ...c, linkSent: true }))
-    const p = PROSPECTS.find((x) => x.id === cur)
-    const st = { ...S[cur], linkSent: true }
+  // Envoi d'un lien bancaire
+  const sendLink = async () => {
+    if (!curReal) return
     const fr = 'Lien bancaire : https://paiement.exemple.com/' + Math.random().toString(36).slice(2, 10) + ' (lien de paiement sécurisé)'
-    if (st.busy) return
-    const next = { ...st, msgs: [...st.msgs, { who: 'a', de: '…', fr, t: Date.now() }], busy: true }
-    setS((s) => ({ ...s, [p.id]: next }))
-    act.log('lien', `${p.name} : ${fr}`)
-    ask(p, fr, next)
+    try {
+      await supabase.from('prospect_messages').insert({
+        prospect_id: curReal.user_id,
+        agent_id: user.id,
+        content: fr,
+        sender_role: 'AGENT',
+      })
+      toast('Lien bancaire envoyé à ' + curReal.name)
+      act.log('lien', `${curReal.name} : ${fr}`)
+    } catch (e) {
+      toast('Envoi impossible : ' + e.message, 'err')
+    }
   }
 
-  // Photos et vidéos
-  const sendMedia = (e) => {
+  // Envoi de photos
+  const sendPhoto = async (e) => {
     const f = e.target.files[0]
     e.target.value = ''
-    if (!f || !cur) return
-    const video = f.type.startsWith('video/')
-    const colleague = agents.find((a) => a.user_id === cur)
-    if (colleague) {
-      const fr = video ? 'Vidéo envoyée' : 'Photo envoyée'
-      sendAgentMessage(user.id, cur, fr)
-        .then(() => {
-          setAgentStates((s) => ({
-            ...s,
-            [cur]: {
-              ...s[cur],
-              msgs: [...(s[cur]?.msgs || []), {
-                who: 'a',
-                de: fr,
-                fr,
-                t: Date.now(),
-                media: { url: URL.createObjectURL(f), video },
-              }],
-            },
-          }))
-        })
-        .catch((e) => toast('Envoi impossible : ' + e.message, 'err'))
-      return
+    if (!f || !curReal) return
+    try {
+      await supabase.from('prospect_messages').insert({
+        prospect_id: curReal.user_id,
+        agent_id: user.id,
+        content: '📷 Photo envoyée : ' + f.name,
+        sender_role: 'AGENT',
+      })
+      toast('Photo envoyée à ' + curReal.name)
+      act.log('media', `${curReal.name} : photo ${f.name}`)
+    } catch (e) {
+      toast('Envoi impossible : ' + e.message, 'err')
     }
-    send(video ? 'Vidéo envoyée au prospect' : 'Photo envoyée au prospect', { url: URL.createObjectURL(f), video })
   }
 
-  // Passer au Gold Caller
-  const toGold = () => {
-    if (!cur) return
-    const colleague = agents.find((a) => a.user_id === cur)
-    if (colleague) {
-      const fr = 'Prospect transféré au Gold Caller'
-      sendAgentMessage(user.id, cur, fr)
-        .then(() => {
-          setAgentStates((s) => ({
-            ...s,
-            [cur]: { ...s[cur], msgs: [...(s[cur]?.msgs || []), { who: 'a', de: fr, fr, t: Date.now() }] },
-          }))
-        })
-        .catch((e) => toast('Envoi impossible : ' + e.message, 'err'))
-      toast('Message envoyé à ' + colleague.name)
-      act.log('transfert', colleague.name + ' : transfert vers Gold Caller')
-      return
+  // Envoi de vidéos
+  const sendVideo = async (e) => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (!f || !curReal) return
+    try {
+      await supabase.from('prospect_messages').insert({
+        prospect_id: curReal.user_id,
+        agent_id: user.id,
+        content: '🎬 Vidéo envoyée : ' + f.name,
+        sender_role: 'AGENT',
+      })
+      toast('Vidéo envoyée à ' + curReal.name)
+      act.log('media', `${curReal.name} : vidéo ${f.name}`)
+    } catch (e) {
+      toast('Envoi impossible : ' + e.message, 'err')
     }
-    const p = PROSPECTS.find((x) => x.id === cur)
-    patch(cur, (c) => ({ ...c, note: 'Transféré au Gold Caller', msgs: [...c.msgs, { who: 's', de: p.name + ' transféré au Gold Caller', t: Date.now() }] }))
-    act.log('transfert', p.name + ' transféré au Gold Caller')
-    toast(p.name + ' transféré au Gold Caller')
   }
 
-  const colleague = agents.find((a) => a.user_id === cur)
-  const prospect = colleague ? null : (PROSPECTS.find((p) => p.id === cur) || null)
-  const state = prospect ? S[cur] : (colleague ? agentStates[cur] : null)
-  const conv = PROSPECTS.filter((p) => S[p.id].msgs.some((m) => m.who === 'a') && S[p.id].msgs.some((m) => m.who === 'p')).length
-  const treated = PROSPECTS.filter((p) => S[p.id].msgs.some((m) => m.who === 'a')).length
-  const off = !cur || state?.busy
+  const points = msgCount * POINTS_PER_MESSAGE
+  const [lvlClass, lvlName] = levelOf(points)
 
-  const merged = [
-    ...PROSPECTS.map((p) => ({ ...p, kind: 'prospect' })),
-    ...agents.map((a) => ({ id: a.user_id, name: a.name, title: 'Agent Mailing', kind: 'agent', user_id: a.user_id })),
-  ]
-
-  // Clé de re-render : change quand le total des non-lus change
-  const unreadKey = Object.values(agentStates).reduce((s, a) => s + (a.unread || 0), 0)
+  // Tri des prospects : non-lus en premier, puis par dernière activité, puis par nom
+  const sortedProspects = [...realProspects].sort((a, b) => {
+    const ua = unread[a.user_id] || 0
+    const ub = unread[b.user_id] || 0
+    if (ua !== ub) return ub - ua
+    const ta = lastActivity[a.user_id] || 0
+    const tb = lastActivity[b.user_id] || 0
+    if (ta !== tb) return tb - ta
+    return a.name.localeCompare(b.name)
+  })
 
   return (
     <div className="appw mail">
-      <main id="mapp">
+      <main id="mapp-full">
         <aside className="side">
           <Logo w={46} h={36} />
           <strong>MPiarakandro Concept</strong>
           <small>{user.name} · MAILING_AGENT</small>
           <h2>Agent Mailing</h2>
-          <div className="st">Conversations<b>{conv}</b></div>
-          <div className="st">Ventes<b>{ventes}</b></div>
-          <div className="st">Prospects traités<b>{treated}</b></div>
-          <PerformanceCard pts={pointsOf(S)} />
-          <div className="rep">Prospect simulé (sans IA)</div>
+          <div className="st">Prospects réels<b>{realProspects.length}</b></div>
+          <div className="st">
+            Points mailing
+            <span className={'pb ' + lvlClass}>{lvlName}</span>
+            <b>{points.toFixed(2).replace('.', ',')} pts</b>
+            <small style={{ display: 'block', fontSize: '.75rem', opacity: .7, marginTop: 4 }}>
+              {msgCount} message{msgCount > 1 ? 's' : ''} envoyé{msgCount > 1 ? 's' : ''}
+            </small>
+          </div>
+          <div className="rep">Prospects réels uniquement</div>
         </aside>
+
         <div className="center">
           <h1>Prospects et messages</h1>
-          <ProspectList
-            key={unreadKey}
-            prospects={merged}
-            states={{ ...S, ...agentStates }}
-            current={cur}
-            onPick={pick}
-          />
-          <ChatPanel
-            prospect={colleague ? { name: colleague.name } : prospect}
-            state={state}
-            onSend={send}
-            isAgent={!!colleague}
-          />
-          <SharedProspects />
+          <ShiftBar shift={shift} />
+
+          <div className="tabs">
+            <button className={tab === 'real' ? 'on' : ''} onClick={() => setTab('real')}>
+              Réels <span className="chip">{realProspects.length}</span>
+            </button>
+            <button className={tab === 'shared' ? 'on' : ''} onClick={() => setTab('shared')}>
+              Partagés
+            </button>
+          </div>
+
+          {tab === 'real' && (
+            <div className="real-layout">
+              <aside className="real-list">
+                {loading && <p className="mu">Chargement…</p>}
+                {!loading && realProspects.length === 0 && <p className="mu">Aucun prospect réel.</p>}
+                {sortedProspects.map((p) => {
+                  const n = unread[p.user_id] || 0
+                  return (
+                    <button
+                      key={p.user_id}
+                      className={curReal?.user_id === p.user_id ? 'on' : ''}
+                      onClick={() => pickReal(p)}
+                    >
+                      <strong>
+                        {p.name}
+                        {n > 0 && <span className="bd">{n}</span>}
+                      </strong>
+                      <small>{p.email}</small>
+                    </button>
+                  )
+                })}
+              </aside>
+              <div className="real-chat">
+                {curReal ? (
+                  <fieldset disabled={shift.paused} style={{ display: 'contents' }}>
+                    <RealProspectChat prospect={curReal} />
+                    <div className="chat-actions">
+                      <button className="acc" onClick={sendLink}>🏦 Lien bancaire</button>
+                      <button onClick={() => filePhoto.current.click()}>📷 Photo</button>
+                      <input ref={filePhoto} type="file" accept="image/*" hidden onChange={sendPhoto} />
+                      <button onClick={() => fileVideo.current.click()}>🎬 Vidéo</button>
+                      <input ref={fileVideo} type="file" accept="video/*" hidden onChange={sendVideo} />
+                    </div>
+                  </fieldset>
+                ) : (
+                  <p className="mu" style={{ padding: 24, textAlign: 'center' }}>
+                    Choisissez un prospect à gauche pour discuter.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'shared' && <SharedProspects />}
         </div>
+
         <aside className="act">
-          <h3>Envoyer au prospect</h3>
-          <button className="acc" onClick={sendLink} disabled={off}>Envoyer un lien bancaire</button>
-          <button onClick={() => file.current.click()} disabled={off}>Envoyer photos et vidéos</button>
-          <input ref={file} type="file" accept="image/*,video/*" hidden onChange={sendMedia} />
-          <h3>Prospect</h3>
-          <button onClick={toGold} disabled={!cur}>Passer au Gold Caller</button>
           <h3>Session</h3>
           <button onClick={toggleTheme}>🌓 Changer de thème</button>
           <button onClick={logout}>Se déconnecter</button>

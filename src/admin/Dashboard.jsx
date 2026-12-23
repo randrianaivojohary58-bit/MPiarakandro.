@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { listAgents, listTeams } from '../api.js'
+import { useEffect, useState } from 'react'
+import { getDashboardStats } from '../api.js'
+import { supabase } from '../lib/supabaseClient.js'
 
 export const SHIFTS = [
   { id: 'T1', name: 'Tranche 1', start: '10:00', end: '12:00' },
@@ -13,127 +14,110 @@ export const KPI = {
 }
 export const ROLES = { MAILING_AGENT: 'Agent Mailing', GOLD_CALLER: 'Agent Gold Caller' }
 
-// Seuls ces rôles ont des KPI de production
-const KPI_ROLES = new Set(Object.keys(KPI))
-
-const rng = (seed) => () => {
-  seed |= 0; seed = (seed + 0x6d2b79f5) | 0
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
-const DAYS = 90
-const today = new Date(); today.setHours(0, 0, 0, 0)
-
-/** Données de performance simulées (reproductibles) : un total par jour d'activité. */
-function daily(a) {
-  const kpi = KPI[a.role]
-  if (!kpi) return [] // rôle sans KPI (ex. ADMIN) → pas de données
-  const r = rng(a.id * 7919), skill = 0.7 + r() * 0.6, t = kpi.target, out = []
-  for (let d = 0; d < DAYS; d++) {
-    const date = new Date(today); date.setDate(date.getDate() - d)
-    if (date.getDay() === 0) continue
-    const vals = t.map(() => 0)
-    SHIFTS.forEach((_, si) => { const f = [1.05, 0.95, 1, 0.9][si]; t.forEach((x, i) => { vals[i] += x * skill * f * (0.55 + r() * 0.9) }) })
-    out.push({ d, vals, n: SHIFTS.length })
-  }
-  return out
-}
-function score(rows, role) {
-  const kpi = KPI[role]
-  if (!kpi) return 0
-  const t = kpi.target, n = rows.reduce((s, x) => s + x.n, 0)
-  if (!n) return 0
-  const v = t.map((_, i) => rows.reduce((s, x) => s + x.vals[i], 0))
-  return t.reduce((s, x, i) => s + Math.min(v[i] / (x * n), 1.5), 0) / t.length * 100
-}
+const pointLevel = (p) => (p >= 6 ? ['gold', 'OR'] : p >= 3 ? ['violet', 'VIOLET'] : p >= 1.5 ? ['green', 'VERT'] : ['red', 'ROUGE'])
+const fr = (n) => n.toFixed(2).replace('.', ',')
+const isoDay = (date) => date.toLocaleDateString('en-CA', { timeZone: 'Indian/Antananarivo' })
+const Tag = ({ value }) => <span className={'tag t-' + pointLevel(value)[0]}>{pointLevel(value)[1]}</span>
 export const levelOf = (s) => (s < 80 ? ['red', 'ROUGE', "Sous l'objectif"] : s < 100 ? ['green', 'VERT', 'Objectif atteint'] : s < 120 ? ['violet', 'VIOLET', 'Très bonne'] : ['gold', 'OR', 'Exceptionnelle'])
 
-export default function Dashboard() {
-  const [agents, setAgents] = useState([])
-  const [teams, setTeams] = useState([])
-  const [role, setRole] = useState('ALL')
-
-  useEffect(() => { Promise.all([listAgents(), listTeams()]).then(([a, t]) => { setAgents(a); setTeams(t) }) }, [])
-
-  // On ne garde que les agents actifs qui ont un rôle KPI (exclut ADMIN et rôles inconnus)
-  const rows = useMemo(
-    () => agents.filter((a) => a.active && KPI_ROLES.has(a.role)).map((a) => ({ a, days: daily(a) })),
-    [agents]
+function Table({ title, heads, rows, empty }) {
+  return (
+    <section className="panel">
+      <h2>{title}</h2>
+      <div className="table-wrap">
+        <table>
+          <thead><tr>{heads.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(([key, ...cells]) => <tr key={key}>{cells.map((c, i) => <td key={i}>{c}</td>)}</tr>)}
+            {!rows.length && <tr><td colSpan={heads.length} className="mu">{empty}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
-  const shown = rows.filter((r) => role === 'ALL' || r.a.role === role)
-  const scored = shown.map((r) => ({ ...r, s: score(r.days.filter((x) => x.d < 30), r.a.role) })).sort((x, y) => y.s - x.s)
-  const avg = scored.length ? scored.reduce((s, x) => s + x.s, 0) / scored.length : 0
-  const weeks = Array.from({ length: 8 }, (_, w) => {
-    const v = shown.map((r) => score(r.days.filter((x) => Math.floor(x.d / 7) === 7 - w), r.a.role))
-    return v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0
-  })
-  const max = Math.max(120, ...weeks)
+}
+
+export default function Dashboard() {
+  const today = isoDay(new Date())
+  const [from, setFrom] = useState(today)
+  const [to, setTo] = useState(today)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    const count = (table) => supabase.from(table).select('id', { count: 'exact', head: true })
+      .gte('created_at', from + 'T00:00:00+03:00').lte('created_at', to + 'T23:59:59.999+03:00')
+    const load = async () => {
+      try {
+        const [stats, points, calls, ended, comments] = await Promise.all([
+          getDashboardStats(),
+          supabase.rpc('agent_points', { d1: from, d2: to }),
+          count('agent_calls'), count('agent_calls').eq('status', 'ended'), count('live_comments'),
+        ])
+        const failed = [points, calls, ended, comments].find((r) => r.error)
+        if (failed) throw failed.error
+        if (alive) { setData({ stats, points: points.data, calls: calls.count, ended: ended.count, comments: comments.count }); setError('') }
+      } catch (e) { if (alive) setError(e.message) }
+    }
+    load()
+    const id = setInterval(load, 15000)
+    return () => { alive = false; clearInterval(id) }
+  }, [from, to, refresh])
+
+  // Le niveau se calcule sur la moyenne par jour de la période
+  const days = Math.round((new Date(to) - new Date(from)) / 86400000) + 1
+  const preset = (start) => { setFrom(start); setTo(today) }
+  const points = data?.points || []
+
+  const teams = Object.values(points.reduce((acc, r) => {
+    const t = (acc[r.team_name] ||= { name: r.team_name, agents: 0, gold: 0, mailing: 0 })
+    t.agents++
+    t[r.role === 'GOLD_CALLER' ? 'gold' : 'mailing'] += r.points
+    return acc
+  }, {}))
+    .map((t) => ({ ...t, total: t.gold + t.mailing, avg: (t.gold + t.mailing) / t.agents }))
+    .sort((a, b) => b.avg - a.avg)
+
+  const agentRows = (role) => points.filter((r) => r.role === role).map((r) =>
+    [r.user_id, r.name, r.team_name, fr(r.points), <Tag value={r.points / days} />])
+
+  const cards = data ? [
+    ['Gold Callers', data.stats.agents.gold, data.stats.agents.mailing + ' agents Mailing'],
+    ['Équipes actives', data.stats.teams.active, data.stats.teams.total + ' au total'],
+    ['Appels', data.calls, data.ended + ' terminés'],
+    ['Commentaires live', data.comments, 'sur la période'],
+  ] : []
 
   return (
     <>
       <header className="admin-header">
         <div><span className="eyebrow">Vue d’ensemble</span><h1>Tableau de bord</h1></div>
-        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Filtrer par rôle" style={{ width: 'auto' }}>
-          <option value="ALL">Tous les agents</option>
-          <option value="MAILING_AGENT">Agents Mailing</option>
-          <option value="GOLD_CALLER">Agents Gold Caller</option>
-        </select>
+        <button onClick={() => setRefresh((n) => n + 1)}>↻ Actualiser</button>
       </header>
+      <section className="panel">
+        <div className="filters">
+          <label>Du <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+          <label>Au <input type="date" value={to} min={from} max={today} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+          <button onClick={() => preset(today)}>Aujourd’hui</button>
+          <button onClick={() => preset(isoDay(new Date(Date.now() - 6 * 86400000)))}>7 jours</button>
+          <button onClick={() => preset(today.slice(0, 8) + '01')}>Ce mois</button>
+        </div>
+      </section>
+      {error && <p className="mu">Chargement impossible : {error}</p>}
       <div className="stats">
-        <article className="stat"><span>Agents actifs</span><strong>{rows.length}</strong><small>{agents.length} au total</small></article>
-        <article className="stat"><span>Équipes actives</span><strong>{teams.filter((t) => t.active).length}</strong><small>{teams.length} au total</small></article>
-        <article className="stat"><span>Score moyen (30 j)</span><strong>{Math.round(avg)} %</strong><small>{levelOf(avg)[2]}</small></article>
-        <article className="stat"><span>Au niveau Or</span><strong>{scored.filter((x) => x.s >= 120).length}</strong><small>agents exceptionnels</small></article>
+        {cards.map(([label, value, note]) => (
+          <article key={label} className="stat"><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+        ))}
       </div>
-
-      <section className="panel">
-        <h2>Score moyen par semaine</h2>
-        <svg viewBox="0 0 400 140" className="chart" role="img" aria-label="Score moyen sur 8 semaines">
-          <line x1="0" x2="400" y1={130 - (100 / max) * 120} y2={130 - (100 / max) * 120} stroke="currentColor" strokeDasharray="4 4" opacity=".35" />
-          {weeks.map((v, i) => (
-            <g key={i}>
-              <rect x={14 + i * 48} y={130 - (v / max) * 120} width="30" height={(v / max) * 120} rx="5" className={'lv-' + levelOf(v)[0]} />
-              <text x={29 + i * 48} y="138" textAnchor="middle" fontSize="8" fill="currentColor">S{i + 1}</text>
-            </g>
-          ))}
-        </svg>
-        <small className="mu">Ligne pointillée : objectif (100 %)</small>
-      </section>
-
-      <section className="panel">
-        <h2>Performances et KPI (30 derniers jours)</h2>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Agent</th><th>Rôle</th><th>Équipe</th><th>Score</th><th>Niveau</th></tr></thead>
-            <tbody>
-              {scored.map(({ a, s }) => (
-                <tr key={a.id}>
-                  <td>{a.name}</td><td>{ROLES[a.role] || a.role}</td><td>{a.teamName}</td>
-                  <td><div className="score"><strong>{Math.round(s)} %</strong><div className="bar"><span className={'lv-' + levelOf(s)[0]} style={{ width: Math.min(s / 1.5, 100) + '%' }} /></div></div></td>
-                  <td><span className={'tag t-' + levelOf(s)[0]}>{levelOf(s)[1]}</span></td>
-                </tr>
-              ))}
-              {!scored.length && <tr><td colSpan="5" className="mu">Aucun agent actif.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="panel">
-        <h2>Présences et horaires</h2>
-        <div className="shifts">
-          {SHIFTS.map((s, i) => {
-            const present = rows.filter((r) => rng(r.a.id * 31 + i)() > 0.18).length
-            return (
-              <article key={s.id} className="shift">
-                <strong>{s.name}</strong><span>{s.start} – {s.end}</span>
-                <b>{present}/{rows.length}</b><small>agents présents</small>
-              </article>
-            )
-          })}
-        </div>
-      </section>
+      <Table title="Performance par équipe" empty="Aucune équipe avec des agents actifs."
+        heads={['Équipe', 'Agents', 'Points Gold', 'Points Mailing', 'Total', 'Moyenne / agent', 'Niveau']}
+        rows={teams.map((t) => [t.name, t.name, t.agents, fr(t.gold), fr(t.mailing), fr(t.total), fr(t.avg), <Tag value={t.avg / days} />])} />
+      <Table title="Points des Gold Callers" empty="Aucun Gold Caller actif."
+        heads={['Agent', 'Équipe', 'Points', 'Niveau']} rows={agentRows('GOLD_CALLER')} />
+      <Table title="Points des agents Mailing" empty="Aucun agent Mailing actif."
+        heads={['Agent', 'Équipe', 'Points', 'Niveau']} rows={agentRows('MAILING_AGENT')} />
     </>
   )
 }

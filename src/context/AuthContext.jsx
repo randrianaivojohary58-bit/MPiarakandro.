@@ -7,11 +7,13 @@ const ROLE_MAP = {
   MAILING_AGENT: 'mail',
   GOLD_CALLER: 'gold',
   ADMIN: 'admin',
+  PROSPECT: 'prospect',
 }
 
 export const homeFor = (role) => {
   if (role === 'mail' || role === 'MAILING_AGENT') return '/mailing'
   if (role === 'gold' || role === 'GOLD_CALLER') return '/gold'
+  if (role === 'prospect' || role === 'PROSPECT') return '/prospect'
   return '/admin'
 }
 
@@ -19,7 +21,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
 
-  // Charge le profil agent depuis la table agents
+  // Charge le profil depuis la table agents
   const loadProfile = async (authUser) => {
     if (!authUser) { setUser(null); return }
     const { data, error } = await supabase
@@ -29,7 +31,7 @@ export function AuthProvider({ children }) {
       .single()
 
     if (error || !data) {
-      console.error('Profil agent introuvable:', error?.message)
+      console.error('Profil introuvable:', error?.message)
       setUser(null)
       return
     }
@@ -42,7 +44,7 @@ export function AuthProvider({ children }) {
       id: authUser.id,
       email: data.email,
       name: data.name,
-      role: ROLE_MAP[data.role] || 'mail', // 'mail' | 'gold' | 'admin'
+      role: ROLE_MAP[data.role] || 'mail',
       roleRaw: data.role,
       teamId: data.team_id,
     })
@@ -55,7 +57,6 @@ export function AuthProvider({ children }) {
       if (!mounted) return
       loadProfile(session?.user ?? null).finally(() => mounted && setLoading(false))
     })
-    // Écoute les changements de session (login, logout, refresh)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       loadProfile(session?.user ?? null)
     })
@@ -69,13 +70,12 @@ export function AuthProvider({ children }) {
     })
     if (error) throw new Error('E-mail ou mot de passe incorrect.')
 
-    // Récupère le profil pour connaître le rôle
     const { data: profile, error: pErr } = await supabase
       .from('agents')
       .select('name, role, email, team_id, active')
       .eq('user_id', data.user.id)
       .single()
-    if (pErr || !profile) throw new Error('Profil agent introuvable. Contactez l’administrateur.')
+    if (pErr || !profile) throw new Error('Profil introuvable. Contactez l’administrateur.')
     if (!profile.active) {
       await supabase.auth.signOut()
       throw new Error('Ce compte est désactivé.')

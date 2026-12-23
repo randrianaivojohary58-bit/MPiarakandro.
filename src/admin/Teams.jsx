@@ -7,14 +7,17 @@ export default function Teams() {
   const toast = useToast()
   const [teams, setTeams] = useState([])
   const [modal, setModal] = useState(false)
-  const load = () => listTeams().then(setTeams)
+  const load = () => listTeams().then(setTeams).catch((e) => toast(e.message, 'err'))
   useEffect(() => { load() }, [])
 
   const create = async (f) => {
     try { await addTeam({ name: f.get('name').trim(), code: f.get('code').trim().toUpperCase() }); toast('Équipe créée'); load() }
     catch (e) { toast(e.message, 'err'); return false }
   }
-  const flip = async (t) => { await toggleTeam(t.id); toast(t.active ? t.name + ' désactivée' : t.name + ' réactivée'); load() }
+  const flip = async (t) => {
+    try { await toggleTeam(t.id); toast(t.active ? t.name + ' désactivée' : t.name + ' réactivée'); load() }
+    catch (e) { toast(e.message, 'err') }
+  }
 
   return (
     <>

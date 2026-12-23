@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { getAllActivity } from '../api.js'
 import { useToast } from '../components/Toast.jsx'
 
-const ROLE_LABEL = { MAILING_AGENT: 'Agent Mailing', GOLD_CALLER: 'Gold Caller', ADMIN: 'Administrateur' }
+const ROLE_LABEL = { MAILING_AGENT: 'Agent Mailing', GOLD_CALLER: 'Gold Caller', ADMIN: 'Administrateur', PROSPECT: 'Prospect' }
 
 export default function Activity() {
   const toast = useToast()
@@ -54,7 +54,7 @@ export default function Activity() {
       {sel && (
         <section className="panel">
           <h2>Détail de {sel.name}</h2>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(sel, null, 2)}</pre>
+          <p>{sel.messages_sent} message(s), {sel.calls_made} appel(s) émis, {sel.calls_received} reçu(s). Dernière activité : {fdt(sel.last_activity)}.</p>
         </section>
       )}
     </>

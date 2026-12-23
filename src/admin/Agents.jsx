@@ -11,8 +11,9 @@ export default function Agents() {
   const [q, setQ] = useState('')
   const [role, setRole] = useState('ALL')
   const [modal, setModal] = useState(false)
+  const [created, setCreated] = useState(null)
 
-  const load = () => Promise.all([listAgents(), listTeams()]).then(([a, t]) => { setAgents(a); setTeams(t) })
+  const load = () => Promise.all([listAgents(), listTeams()]).then(([a, t]) => { setAgents(a); setTeams(t) }).catch((e) => toast('Chargement impossible : ' + e.message, 'err'))
   useEffect(() => { load() }, [])
 
   const shown = agents.filter((a) =>
@@ -20,11 +21,16 @@ export default function Agents() {
 
   const create = async (f) => {
     try {
-      await addAgent({ name: f.get('name').trim(), email: f.get('email').trim(), role: f.get('role'), teamId: +f.get('team') })
+      const name = f.get('name').trim(), email = f.get('email').trim(), r = f.get('role')
+      const password = await addAgent({ name, email, role: r, teamId: r === 'PROSPECT' ? null : +f.get('team') || null })
+      setCreated({ email, password })
       toast('Agent ajouté'); load()
     } catch (e) { toast(e.message, 'err'); return false }
   }
-  const flip = async (a) => { await toggleAgent(a.id); toast(a.active ? a.name + ' désactivé' : a.name + ' réactivé'); load() }
+  const flip = async (a) => {
+    try { await toggleAgent(a.id); toast(a.active ? a.name + ' désactivé' : a.name + ' réactivé'); load() }
+    catch (e) { toast(e.message, 'err') }
+  }
 
   return (
     <>
@@ -32,6 +38,12 @@ export default function Agents() {
         <div><span className="eyebrow">Ressources</span><h1>Gestion des agents</h1></div>
         <button className="dk" onClick={() => setModal(true)}>+ Nouvel agent</button>
       </header>
+      {created && (
+        <section className="panel">
+          <p>Compte créé : <b>{created.email}</b>, mot de passe <code>{created.password}</code>. Notez-le maintenant.</p>
+          <button onClick={() => setCreated(null)}>C’est noté</button>
+        </section>
+      )}
       <section className="panel">
         <div className="filters">
           <input placeholder="Rechercher un nom ou un e-mail" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" />
@@ -39,6 +51,7 @@ export default function Agents() {
             <option value="ALL">Tous les rôles</option>
             <option value="MAILING_AGENT">Agent Mailing</option>
             <option value="GOLD_CALLER">Agent Gold Caller</option>
+            <option value="PROSPECT">Prospect</option>
           </select>
         </div>
         <div className="table-wrap">
@@ -48,7 +61,7 @@ export default function Agents() {
               {shown.map((a) => (
                 <tr key={a.id} className={a.active ? '' : 'off'}>
                   <td><span className="avatar sm">{a.name[0]}</span> {a.name}</td>
-                  <td>{a.email}</td><td>{ROLES[a.role]}</td><td>{a.teamName}</td>
+                  <td>{a.email}</td><td>{ROLES[a.role] || (a.role === 'PROSPECT' ? 'Prospect' : a.role)}</td><td>{a.teamName}</td>
                   <td><span className={'tag ' + (a.active ? 't-green' : 't-red')}>{a.active ? 'ACTIF' : 'INACTIF'}</span></td>
                   <td><button onClick={() => flip(a)}>{a.active ? 'Désactiver' : 'Réactiver'}</button></td>
                 </tr>
@@ -63,10 +76,10 @@ export default function Agents() {
           <label>Nom complet<input name="name" required /></label>
           <label>Adresse e-mail<input name="email" type="email" required /></label>
           <label>Rôle
-            <select name="role"><option value="MAILING_AGENT">Agent Mailing</option><option value="GOLD_CALLER">Agent Gold Caller</option></select>
+            <select name="role"><option value="MAILING_AGENT">Agent Mailing</option><option value="GOLD_CALLER">Agent Gold Caller</option><option value="PROSPECT">Prospect</option></select>
           </label>
-          <label>Équipe
-            <select name="team" required>{teams.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}</select>
+          <label>Équipe (ignorée pour un prospect)
+            <select name="team">{teams.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}</select>
           </label>
         </Modal>
       )}

@@ -58,55 +58,205 @@ button:hover:not(:disabled){filter:brightness(.94)}button:active:not(:disabled){
 .agent-chat-panel form{display:flex;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .agent-chat-panel form input{flex:1;min-height:38px}
 .agent-chat-panel form button{min-height:38px;padding:0 16px}
+/* Badge non lu */
+.bd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:var(--ko,#e5484d);color:#fff;font-size:11px;font-weight:700;line-height:1}
+/* Prospect */
+.prospect .top{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--soft)}
+.prospect .top b{font-size:1.1rem}.prospect .top b i{color:var(--or2);font-style:normal}
+.prospect .top .sp{flex:1}
+.prospect-layout{display:grid;grid-template-columns:240px 1fr;gap:16px;padding:16px;min-height:calc(100vh - 60px)}
+.prospect-agents{background:var(--soft);border-radius:12px;padding:12px}
+.prospect-agents h2{font-size:1rem;margin-bottom:8px}
+.prospect-agents ul{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:4px}
+.prospect-agents button{width:100%;text-align:left;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid transparent;font-weight:600}
+.prospect-agents button.on{background:var(--p);color:#fff;border-color:var(--p)}
+.prospect-agents button small{display:block;font-size:10px;opacity:.7;font-weight:400}
+.prospect-chat{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;min-height:400px}
+.prospect-chat h2{font-size:1rem;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.prospect-msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px 4px;max-height:420px}
+.prospect-msgs .msg{max-width:75%;padding:8px 12px;border-radius:14px;word-wrap:break-word;line-height:1.35;font-size:.9rem}
+.prospect-msgs .msg.me{align-self:flex-end;background:var(--p);color:#fff;border-bottom-right-radius:4px}
+.prospect-msgs .msg.them{align-self:flex-start;background:var(--soft);border:1px solid var(--line);border-bottom-left-radius:4px}
+.prospect-msgs .mu{text-align:center;padding:16px;font-size:.85rem}
+.prospect-chat form{display:flex;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.prospect-chat form input{flex:1;min-height:38px}
+.prospect-chat form button{min-height:38px;padding:0 16px}
 @media(max-width:850px){
   .login{grid-template-columns:1fr}.brand,.lform{padding:28px}
   .agent-chat-layout{grid-template-columns:1fr;min-height:0}
   .agent-chat-list{flex-direction:row;overflow-x:auto;max-height:none;padding-bottom:4px}
   .agent-chat-list button{white-space:nowrap;width:auto}
   .agent-chat-msgs{max-height:240px}
+  .prospect-layout{grid-template-columns:1fr;min-height:0}
+  .prospect-agents ul{flex-direction:row;overflow-x:auto;padding-bottom:4px}
+  .prospect-agents button{white-space:nowrap;width:auto}
+  .prospect-msgs{max-height:260px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.bd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  margin-left: 6px;
-  border-radius: 9px;
-  background: var(--ko, #e5484d);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
+#mapp {
+  display: grid;
+  grid-template-columns: 240px 1fr 260px;
+  gap: 16px;
+  padding: 16px;
+  min-height: 100vh;
+  max-width: 1400px;
+  margin: 0 auto;
 }
-
-.bd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  margin-left: 6px;
-  border-radius: 9px;
-  background: var(--ko, #e5484d);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-}
-.agent-row {
+#mapp .side {
+  background: var(--soft);
+  border-radius: 16px;
+  padding: 16px;
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 10px;
+  align-self: start;
+  position: sticky;
+  top: 16px;
+}
+#mapp .side strong { font-size: 1rem; }
+#mapp .side small { color: var(--mu); font-size: .8rem; }
+#mapp .side h2 { font-size: 1.1rem; margin-top: 8px; }
+#mapp .side .st {
+  display: flex;
+  justify-content: space-between;
   align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: .9rem;
 }
-.agent-row button:first-child {
-  flex: 1;
+#mapp .side .st b { font-size: 1.1rem; }
+#mapp .side .rep {
+  margin-top: auto;
+  font-size: .75rem;
+  color: var(--mu);
+  text-align: center;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg);
 }
-.call-btn {
-  min-width: 40px;
-  padding: 0 8px;
-  font-size: 16px;
+#mapp .center {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+#mapp .center h1 { font-size: 1.4rem; }
+#mapp .act {
+  background: var(--soft);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: start;
+  position: sticky;
+  top: 16px;
+}
+#mapp .act h3 { font-size: .9rem; margin-top: 8px; color: var(--mu); text-transform: uppercase; letter-spacing: .05em; }
+#mapp .act button { width: 100%; }
+#mapp #list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+#mapp #list li { margin: 0; }
+#mapp #list button {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 60px;
+}
+#mapp #list button.on {
+  border-color: var(--p);
+  background: var(--soft);
+}
+#mapp #list strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .95rem;
+}
+#mapp #list small {
+  color: var(--mu);
+  font-size: .8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 900px) {
+  #mapp {
+    grid-template-columns: 1fr;
+    padding: 8px;
+  }
+  #mapp .side, #mapp .act {
+    position: static;
+  }
+  #mapp #list {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 600px) {
+  #mapp #list {
+    grid-template-columns: 1fr;
+  }
+}
+.prospect-chat .call-video video {
+  object-fit: cover;
+}
+.prospect-chat .banner.ring {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  border: 1px solid var(--ko);
+  margin-bottom: 8px;
+}
+.prospect-chat .banner.ring .phone {
+  font-size: 1.4rem;
+}
+.prospect-layout {
+  display: grid;
+  grid-template-columns: 240px 1fr 320px;
+  gap: 16px;
+  padding: 16px;
+  min-height: calc(100vh - 60px);
+}
+.prospect-live {
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  max-height: calc(100vh - 80px);
+}
+.prospect-live h2 { font-size: 1rem; margin: 0; }
+.live-agents { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.live-agents button { width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid transparent; font-weight: 600; }
+.live-agents button.on { background: var(--ko); color: #fff; border-color: var(--ko); }
+.live-view { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.live-view h3 { font-size: .95rem; margin: 0; }
+.live-msgs { flex: 1; overflow-y: auto; max-height: 240px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--bg); border-radius: 8px; font-size: .85rem; }
+.live-msg b { color: var(--a); }
+.live-form { display: flex; gap: 6px; }
+.live-form input { flex: 1; min-height: 34px; font-size: .85rem; }
+.live-form button { min-height: 34px; padding: 0 12px; }
+@media (max-width: 1100px) { .prospect-layout { grid-template-columns: 200px 1fr 280px; } }
+@media (max-width: 900px) {
+  .prospect-layout { grid-template-columns: 1fr; }
+  .prospect-live { max-height: none; }
+  .live-msgs { max-height: 180px; }
 }
