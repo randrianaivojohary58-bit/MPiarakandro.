@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../components/Toast.jsx'
 import Logo from '../components/Logo.jsx'
+import LiveOverlay from '../components/LiveOverlay.jsx'
 import { toggleTheme } from '../theme.js'
 import { supabase } from '../lib/supabaseClient.js'
 import useAgentCall from '../hooks/useAgentCall.js'
@@ -317,14 +318,8 @@ export default function ProspectApp() {
             <div className="live-view">
               <h3>Vous regardez {viewingLive.name}</h3>
               {liveAgents.some((a) => a.id === viewingLive.id)
-                ? <LiveViewer key={viewingLive.id} hostId={viewingLive.id} myId={user.id} />
+                ? <LiveOverlay comments={liveComments}><LiveViewer key={viewingLive.id} hostId={viewingLive.id} myId={user.id} /></LiveOverlay>
                 : <p className="mu">Ce live est terminé.</p>}
-              <div className="live-msgs" ref={liveBox}>
-                {liveComments.length === 0 && <p className="mu">Aucun commentaire.</p>}
-                {liveComments.map((c, i) => (
-                  <div key={i} className="live-msg"><b>{c.u} :</b> {c.t}</div>
-                ))}
-              </div>
               <form onSubmit={(e) => { e.preventDefault(); publishLive() }} className="live-form">
                 <input value={liveDraft} onChange={(e) => setLiveDraft(e.target.value)} placeholder="Commenter le live..." aria-label="Commentaire" />
                 <button className="acc" disabled={!liveDraft.trim()}>Envoyer</button>

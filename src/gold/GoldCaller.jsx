@@ -5,12 +5,14 @@ import { useLives, useBroadcast, LiveViewer } from '../hooks/useLive.jsx'
 import { toggleTheme } from '../theme.js'
 import Logo from '../components/Logo.jsx'
 import Points from './Points.jsx'
+import LiveOverlay from '../components/LiveOverlay.jsx'
 import ShiftBar, { useShift } from '../components/ShiftBar.jsx'
 import SharedProspects from '../components/SharedProspects.jsx'
 import CallPanel, { useCall } from './CallPanel.jsx'
 import { fmt } from './prospects.js'
 import { listLiveComments, addLiveComment, listColleagues, listProspects, updateAgentCall } from '../api.js'
 import { supabase } from '../lib/supabaseClient.js'
+import './GoldCaller.css'
 
 export default function GoldCaller() {
   const { user, logout } = useAuth()
@@ -100,10 +102,11 @@ export default function GoldCaller() {
 
           <section className="card">
             <h2>Mon live</h2>
-            {stream ? <video ref={video} autoPlay muted playsInline className="cam" style={{ width: '100%' }} /> : <p className="mu">Hors ligne.</p>}
-            <div className="msgs">
-              {comments.map((c, i) => <div key={i} className="m"><b>{c.u} </b>{c.t}</div>)}
-            </div>
+            {stream ? (
+              <LiveOverlay comments={comments}>
+                <video ref={video} autoPlay muted playsInline className="cam" style={{ width: '100%', display: 'block' }} />
+              </LiveOverlay>
+            ) : <p className="mu">Hors ligne.</p>}
             <form className="row" onSubmit={publish}>
               <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ajouter un commentaire" />
               <button className="accent">Publier</button>
@@ -116,7 +119,11 @@ export default function GoldCaller() {
               <div className="live-list">
                 {lives.map((l) => <button key={l.id} onClick={() => setViewing(viewing === l.id ? null : l.id)}>🔴 {l.name}</button>)}
               </div>
-              {lives.some((l) => l.id === viewing) && <LiveViewer key={viewing} hostId={viewing} myId={user.id} />}
+              {lives.some((l) => l.id === viewing) && (
+                <LiveOverlay comments={comments}>
+                  <LiveViewer key={viewing} hostId={viewing} myId={user.id} />
+                </LiveOverlay>
+              )}
             </section>
           )}
 

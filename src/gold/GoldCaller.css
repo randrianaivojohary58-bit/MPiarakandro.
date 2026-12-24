@@ -1,0 +1,40 @@
+/* Téléphone et petite tablette uniquement */
+@media (max-width: 820px) {
+  .appw.gold { height: 100dvh !important; overflow-y: auto !important; overflow-x: hidden; }
+  .appw.gold *, .appw.gold *::before, .appw.gold *::after { box-sizing: border-box; }
+
+  .appw.gold header.top {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    height: auto !important; padding: 8px 10px;
+  }
+  .appw.gold header.top .sp { display: none; }
+  .appw.gold header.top .chip { font-size: 12px; }
+
+  .appw.gold #gc {
+    display: flex !important; flex-direction: column !important;
+    height: auto !important; overflow: visible !important;
+    gap: 10px; padding: 8px;
+  }
+  .appw.gold #gc > * {
+    width: 100% !important; max-width: 100% !important; min-width: 0;
+    height: auto !important; overflow: visible !important;
+  }
+  /* Les boutons d'appel et de live passent en premier */
+  .appw.gold aside.actions { order: -1; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+
+  .appw.gold .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .appw.gold .row > input { flex: 1 1 180px; min-width: 0; }
+  .appw.gold button, .appw.gold select, .appw.gold input { min-height: 44px; }
+  .appw.gold input, .appw.gold select { font-size: 16px; max-width: 100%; }
+
+  .appw.gold video { max-width: 100%; }
+  .appw.gold .msgs { max-height: 220px; overflow-y: auto; }
+  .appw.gold .chat { min-height: 320px; }
+  .appw.gold .table-wrap { overflow-x: auto; }
+}
+
+/* Petits écrans : les deux vidéos de l'appel l'une sous l'autre */
+@media (max-width: 520px) {
+  .appw.gold .card div:has(> video) { flex-direction: column; }
+  .appw.gold .card div:has(> video) > video { width: 100% !important; }
+}
