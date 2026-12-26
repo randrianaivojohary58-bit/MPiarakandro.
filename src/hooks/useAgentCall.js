@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabaseClient.js'
 
 const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+// Serveur TURN facultatif, pour les réseaux qui bloquent la vidéo directe
+if (import.meta.env.VITE_TURN_URL) {
+  ICE.iceServers.push({
+    urls: import.meta.env.VITE_TURN_URL,
+    username: import.meta.env.VITE_TURN_USERNAME,
+    credential: import.meta.env.VITE_TURN_CREDENTIAL,
+  })
+}
 
 /**
  * Hook d'appel WebRTC + Broadcast.
@@ -23,80 +31,122 @@ export default function useAgentCall({ myId }) {
   const peerIdRef = useRef(null)
   const onMessageRef = useRef(() => {})
   const onStreamRef = useRef(() => {})
+  const pcPromiseRef = useRef(null)
+  const callerRef = useRef(false)
+  const readyRef = useRef(Promise.resolve())
+  const iceQueueRef = useRef([])
+  const sessionRef = useRef(0) // change à chaque raccrochage
+  const [, setLocalReady] = useState(false)
 
-  // Crée le canal Broadcast pour un appel avec `peerId`
+  const signal = (payload) => channelRef.current?.send({ type: 'broadcast', event: 'webrtc', payload })
+
+  // Rejoint le canal de l'appel (une seule fois par appel)
   const join = (peerId) => {
-    if (channelRef.current) {
-      supabase.removeChannel(channelRef.current)
-      channelRef.current = null
-    }
+    if (channelRef.current && peerIdRef.current === peerId) return readyRef.current
+    if (channelRef.current) supabase.removeChannel(channelRef.current)
     peerIdRef.current = peerId
     const room = [myId, peerId].sort().join('_')
-    const channel = supabase.channel('call_' + room, {
-      config: { broadcast: { self: false } },
-    })
-    channel
-      .on('broadcast', { event: 'webrtc' }, (payload) => handleSignal(payload.payload))
-      .on('broadcast', { event: 'text' }, (payload) => onMessageRef.current({ kind: 'text', ...payload.payload }))
-      .on('broadcast', { event: 'asset' }, (payload) => onMessageRef.current({ kind: 'asset', ...payload.payload }))
-      .subscribe()
+    const channel = supabase.channel('call_' + room, { config: { broadcast: { self: false } } })
     channelRef.current = channel
+    readyRef.current = new Promise((resolve) => {
+      channel
+        .on('broadcast', { event: 'webrtc' }, (p) => handleSignal(p.payload))
+        .on('broadcast', { event: 'text' }, (p) => onMessageRef.current({ kind: 'text', ...p.payload }))
+        .on('broadcast', { event: 'asset' }, (p) => onMessageRef.current({ kind: 'asset', ...p.payload }))
+        .subscribe((status) => {
+          if (status !== 'SUBSCRIBED') return
+          signal({ type: 'ready' })
+          resolve()
+        })
+    })
+    return readyRef.current
   }
 
-  // Prépare la connexion WebRTC (PC + flux local)
-  const ensurePC = async (video = true) => {
-    if (pcRef.current) return pcRef.current
-    const pc = new RTCPeerConnection(ICE)
-    pcRef.current = pc
-    pc.onicecandidate = (e) => {
-      if (e.candidate) channelRef.current?.send({ type: 'broadcast', event: 'webrtc', payload: { type: 'ice', candidate: e.candidate } })
-    }
-    pc.ontrack = (e) => {
-      remoteStreamRef.current = e.streams[0]
-      onStreamRef.current(e.streams[0])
-      setConnected(true)
-    }
-    // Flux local
+  const getMedia = async (video) => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video, audio: true })
-      localStreamRef.current = stream
-      stream.getTracks().forEach((t) => pc.addTrack(t, stream))
+      return await navigator.mediaDevices.getUserMedia({ video, audio: true })
     } catch (e) {
-      // Pas de caméra/micro : on continue en audio seul ou sans flux
+      alert(`Caméra indisponible (${e.name}). L'appel continue sans image.`)
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        localStreamRef.current = stream
-        stream.getTracks().forEach((t) => pc.addTrack(t, stream))
-      } catch { /* ignore */ }
+        return await navigator.mediaDevices.getUserMedia({ audio: true })
+      } catch (e2) {
+        alert(`Micro indisponible (${e2.name}).`)
+        return null
+      }
     }
-    return pc
   }
 
-  // Côté appelant : crée l'offre
+  // Prépare la connexion : une seule fois, et seulement quand la caméra est prête
+  const ensurePC = (video = true) => {
+    if (pcPromiseRef.current) return pcPromiseRef.current
+    const session = sessionRef.current
+    pcPromiseRef.current = (async () => {
+      const stream = await getMedia(video)
+      if (session !== sessionRef.current) { // raccroché entre-temps
+        stream?.getTracks().forEach((t) => t.stop())
+        return null
+      }
+      const pc = new RTCPeerConnection(ICE)
+      pcRef.current = pc
+      pc.onicecandidate = (e) => e.candidate && signal({ type: 'ice', candidate: e.candidate })
+      pc.ontrack = (e) => {
+        remoteStreamRef.current = e.streams[0]
+        onStreamRef.current(e.streams[0])
+        setConnected(true)
+      }
+      localStreamRef.current = stream
+      stream?.getTracks().forEach((t) => pc.addTrack(t, stream))
+      // Sans caméra ou micro, on reçoit quand même l'autre personne
+      if (callerRef.current) {
+        for (const kind of ['audio', 'video']) {
+          if (!stream?.getTracks().some((t) => t.kind === kind)) pc.addTransceiver(kind, { direction: 'recvonly' })
+        }
+      }
+      setLocalReady(true)
+      return pc
+    })()
+    return pcPromiseRef.current
+  }
+
+  // Côté appelant : l'offre part seulement quand l'autre a répondu « ready »
   const startCall = async (peerId, video = true) => {
-    join(peerId)
-    const pc = await ensurePC(video)
-    const offer = await pc.createOffer()
-    await pc.setLocalDescription(offer)
-    channelRef.current?.send({ type: 'broadcast', event: 'webrtc', payload: { type: 'offer', sdp: offer } })
+    callerRef.current = true
+    const ready = join(peerId)
+    await ensurePC(video)
+    await ready
+    signal({ type: 'hello' })
   }
 
-  // Traite les signaux WebRTC reçus
+  const addQueuedIce = async (pc) => {
+    for (const c of iceQueueRef.current.splice(0)) await pc.addIceCandidate(c)
+  }
+
   const handleSignal = async (msg) => {
     if (!msg) return
     try {
-      if (msg.type === 'offer') {
+      if (msg.type === 'hello') {
+        signal({ type: 'ready' })
+      } else if (msg.type === 'ready' && callerRef.current) {
         const pc = await ensurePC(true)
+        if (!pc || pc.remoteDescription) return
+        if (pc.signalingState === 'stable') await pc.setLocalDescription(await pc.createOffer())
+        signal({ type: 'offer', sdp: pc.localDescription })
+      } else if (msg.type === 'offer') {
+        const pc = await ensurePC(true)
+        if (!pc || pc.signalingState !== 'stable' || pc.remoteDescription) return
         await pc.setRemoteDescription(msg.sdp)
-        const answer = await pc.createAnswer()
-        await pc.setLocalDescription(answer)
-        channelRef.current?.send({ type: 'broadcast', event: 'webrtc', payload: { type: 'answer', sdp: answer } })
+        await addQueuedIce(pc)
+        await pc.setLocalDescription(await pc.createAnswer())
+        signal({ type: 'answer', sdp: pc.localDescription })
       } else if (msg.type === 'answer') {
         const pc = pcRef.current
-        if (pc) await pc.setRemoteDescription(msg.sdp)
+        if (pc?.signalingState !== 'have-local-offer') return
+        await pc.setRemoteDescription(msg.sdp)
+        await addQueuedIce(pc)
       } else if (msg.type === 'ice') {
         const pc = pcRef.current
-        if (pc) await pc.addIceCandidate(msg.candidate)
+        if (pc?.remoteDescription) await pc.addIceCandidate(msg.candidate)
+        else iceQueueRef.current.push(msg.candidate)
       }
     } catch (e) {
       console.warn('WebRTC signal error', e)
@@ -105,6 +155,10 @@ export default function useAgentCall({ myId }) {
 
   // Raccroche
   const hangup = () => {
+    sessionRef.current++
+    pcPromiseRef.current = null
+    callerRef.current = false
+    iceQueueRef.current = []
     pcRef.current?.close()
     pcRef.current = null
     localStreamRef.current?.getTracks().forEach((t) => t.stop())
@@ -140,7 +194,10 @@ export default function useAgentCall({ myId }) {
   }
 
   const onMessage = (cb) => { onMessageRef.current = cb }
-  const onStream = (cb) => { onStreamRef.current = cb }
+  const onStream = (cb) => {
+    onStreamRef.current = cb
+    if (remoteStreamRef.current) cb(remoteStreamRef.current)
+  }
 
   useEffect(() => () => hangup(), []) // eslint-disable-line react-hooks/exhaustive-deps
 
