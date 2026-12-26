@@ -4,6 +4,7 @@ import useActivity from '../hooks/useActivity.js'
 import { listProspects } from '../api.js'
 import { toggleTheme } from '../theme.js'
 import Logo from '../components/Logo.jsx'
+import LogoutModal from '../components/LogoutModal.jsx'
 import { useToast } from '../components/Toast.jsx'
 import RealProspectChat from '../components/RealProspectChat.jsx'
 import SharedProspects from '../components/SharedProspects.jsx'
@@ -21,6 +22,7 @@ const levelOf = (pts) => {
 
 export default function MailingApp() {
   const { user, logout } = useAuth()
+  const [askLogout, setAskLogout] = useState(false)
   const act = useActivity()
   const toast = useToast()
   const filePhoto = useRef(null)
@@ -187,6 +189,7 @@ export default function MailingApp() {
 
   return (
     <div className="appw mail">
+      {askLogout && <LogoutModal onClose={() => setAskLogout(false)} onConfirm={logout} />}
       <main id="mapp-full">
         <aside className="side">
           <Logo w={46} h={36} />
@@ -267,7 +270,7 @@ export default function MailingApp() {
         <aside className="act">
           <h3>Session</h3>
           <button onClick={toggleTheme}>🌓 Changer de thème</button>
-          <button onClick={logout}>Se déconnecter</button>
+          <button onClick={() => setAskLogout(true)}>Se déconnecter</button>
         </aside>
       </main>
     </div>

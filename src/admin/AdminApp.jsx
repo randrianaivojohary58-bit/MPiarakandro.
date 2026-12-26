@@ -3,6 +3,7 @@ import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import { toggleTheme } from '../theme.js'
 import Logo from '../components/Logo.jsx'
+import LogoutModal from '../components/LogoutModal.jsx'
 import Dashboard from './Dashboard.jsx'
 import Agents from './Agents.jsx'
 import Teams from './Teams.jsx'
@@ -19,12 +20,14 @@ const NAV = [
 
 export default function AdminApp() {
   const { user, logout } = useAuth()
+  const [askLogout, setAskLogout] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [open, setOpen] = useState(false)
   const initial = user.name.replace(/^(M\.|Mme)\s+/, '')[0].toUpperCase()
 
   return (
     <div className="appw">
+      {askLogout && <LogoutModal onClose={() => setAskLogout(false)} onConfirm={logout} />}
       <main className={'admin-layout' + (collapsed ? ' collapsed' : '') + (open ? ' open' : '')}>
         <button className="admin-overlay" aria-label="Fermer le menu" onClick={() => setOpen(false)} />
         <aside className="admin-sidebar">
@@ -47,7 +50,7 @@ export default function AdminApp() {
           </nav>
           <div className="admin-bottom">
             <button onClick={toggleTheme}><span>☾</span><span className="txt">Changer de thème</span></button>
-            <button onClick={logout}><span>↪</span><span className="txt">Se déconnecter</span></button>
+            <button onClick={() => setAskLogout(true)}><span>↪</span><span className="txt">Se déconnecter</span></button>
           </div>
         </aside>
         <section className="admin-content">

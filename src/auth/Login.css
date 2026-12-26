@@ -1,0 +1,32 @@
+.login { position: relative; }
+.login .mode { position: absolute; top: 12px; right: 12px; z-index: 5; }
+
+/* Mode clair uniquement : une seule couleur de fond. Le mode sombre garde le style d'origine. */
+.login.light { background: #fff !important; color: #1b1e2b !important; color-scheme: light; min-height: 100dvh; }
+.login.light .brand, .login.light .lform {
+  background: transparent !important; color: #1b1e2b !important;
+  border: 0 !important; box-shadow: none !important;
+}
+.login.light::before, .login.light::after,
+.login.light .brand::before, .login.light .brand::after { display: none !important; }
+.login.light .brand b, .login.light .brand h1, .login.light h2, .login.light label { color: #1b1e2b !important; }
+.login.light input { background: #fff !important; color: #1b1e2b !important; border: 1px solid #c9cdd8 !important; }
+.login.light input::placeholder { color: #7a8092 !important; }
+.login.light button:not(.dk) { background: #fff !important; color: #1b1e2b !important; border: 1px solid #c9cdd8 !important; }
+.login.light button.dk { background: #1b1e2b !important; color: #fff !important; }
+
+/* Mode clair en deux couleurs, comme le mode sombre */
+.login.light .brand { background: #f1e4f6 !important; }
+.login.light .brand h1 { color: #2a0633 !important; }
+.login.light .brand b { color: #8a4208 !important; }
+.login.light button.dk { background: #56005f !important; }
+
+/* Titre animé : les mots apparaissent un à un */
+.login .anim span { display: inline-block; opacity: 0; animation: word-in .6s ease-out forwards; }
+@keyframes word-in {
+  from { opacity: 0; transform: translateY(18px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login .anim span { opacity: 1; animation: none; }
+}

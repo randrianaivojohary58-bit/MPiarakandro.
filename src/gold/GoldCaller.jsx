@@ -4,6 +4,7 @@ import useAgentCall from '../hooks/useAgentCall.js'
 import { useLives, useBroadcast, LiveViewer } from '../hooks/useLive.jsx'
 import { toggleTheme } from '../theme.js'
 import Logo from '../components/Logo.jsx'
+import LogoutModal from '../components/LogoutModal.jsx'
 import Points from './Points.jsx'
 import LiveOverlay from '../components/LiveOverlay.jsx'
 import ShiftBar, { useShift } from '../components/ShiftBar.jsx'
@@ -16,6 +17,7 @@ import './GoldCaller.css'
 
 export default function GoldCaller() {
   const { user, logout } = useAuth()
+  const [askLogout, setAskLogout] = useState(false)
   const rtc = useAgentCall({ myId: user.id })
   const [colleagues, setColleagues] = useState([])
   const [prospects, setProspects] = useState([])
@@ -84,6 +86,7 @@ export default function GoldCaller() {
 
   return (
     <div className="appw gold" id="app">
+      {askLogout && <LogoutModal onClose={() => setAskLogout(false)} onConfirm={quit} />}
       <header className="top">
         <Logo w={40} h={31} />
         <b>GOLD <i>CALLER</i></b>
@@ -148,7 +151,7 @@ export default function GoldCaller() {
           {hist.map((h, i) => <p key={i} className="mu">{h.name}, {h.msg} ({fmt(h.d)})</p>)}
 
           <h3>Session</h3>
-          <button className="danger" onClick={quit}>Se déconnecter</button>
+          <button className="danger" onClick={() => setAskLogout(true)}>Se déconnecter</button>
         </aside>
       </main>
     </div>

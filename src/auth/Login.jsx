@@ -2,6 +2,10 @@ import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import Logo from '../components/Logo.jsx'
 import { homeFor, useAuth } from '../context/AuthContext.jsx'
+import { getTheme, setTheme } from '../theme.js'
+import './Login.css'
+
+const SLOGAN = 'Chaque appel et chaque message, au même endroit.'
 
 export default function Login() {
   const { user, login, loading } = useAuth()
@@ -11,6 +15,11 @@ export default function Login() {
   const [show, setShow] = useState(false)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [light, setLight] = useState(() => {
+    const t = getTheme()
+    return t === 'light' || (t !== 'dark' && window.matchMedia('(prefers-color-scheme: light)').matches)
+  })
+  const toggleMode = () => { setTheme(light ? 'dark' : 'light'); setLight(!light) }
 
   if (loading) return <div style={{ padding: 40, textAlign: 'center' }}>Chargement…</div>
   if (user) return <Navigate to={homeFor(user.role)} replace />
@@ -29,11 +38,18 @@ export default function Login() {
   }
 
   return (
-    <section className="login">
+    <section className={'login' + (light ? ' light' : '')}>
+      <button type="button" className="mode" onClick={toggleMode}>
+        {light ? '🌙 Mode sombre' : '☀️ Mode clair'}
+      </button>
       <div className="brand">
         <Logo w={168} h={130} className="big" />
         <b>MPiarakandro Concept</b>
-        <h1>Chaque appel et chaque message, au même endroit.</h1>
+        <h1 className="anim" aria-label={SLOGAN}>
+          {SLOGAN.split(' ').map((word, i) => (
+            <span key={i} aria-hidden="true" style={{ animationDelay: i * 0.15 + 's' }}>{word}&nbsp;</span>
+          ))}
+        </h1>
       </div>
       <form className="lform" onSubmit={submit}>
         <h2>Connexion</h2>

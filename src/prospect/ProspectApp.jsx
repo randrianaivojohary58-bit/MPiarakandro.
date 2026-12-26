@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { useToast } from '../components/Toast.jsx'
 import Logo from '../components/Logo.jsx'
+import LogoutModal from '../components/LogoutModal.jsx'
 import LiveOverlay from '../components/LiveOverlay.jsx'
 import { toggleTheme } from '../theme.js'
 import { supabase } from '../lib/supabaseClient.js'
@@ -11,6 +12,7 @@ import { startAgentCall, updateAgentCall, listLiveComments, addLiveComment } fro
 
 export default function ProspectApp() {
   const { user, logout } = useAuth()
+  const [askLogout, setAskLogout] = useState(false)
   const toast = useToast()
   const agentCall = useAgentCall({ myId: user.id })
 
@@ -225,13 +227,14 @@ export default function ProspectApp() {
 
   return (
     <div className="appw prospect">
+      {askLogout && <LogoutModal onClose={() => setAskLogout(false)} onConfirm={() => { if (inCall) hangCall(); logout() }} />}
       <header className="top">
         <Logo w={40} h={31} />
         <b>MPiarakandro <i>PROSPECT</i></b>
         <span className="chip">{user.name}</span>
         <span className="sp" />
         <button className="ghost" onClick={toggleTheme} aria-label="Changer de thème">🌓</button>
-        <button className="ghost" onClick={logout}>Se déconnecter</button>
+        <button className="ghost" onClick={() => setAskLogout(true)}>Se déconnecter</button>
       </header>
 
       <main className="prospect-layout">
